@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useState,
   type FormEvent,
 } from 'react'
@@ -22,1146 +23,680 @@ import type {
 
 import './App.css'
 
+const ENVIRONMENT_LABELS: Record<DeploymentEnvironment, string> = {
+  DEVELOPMENT: 'Development',
+  STAGING: 'Staging',
+  PRODUCTION: 'Production',
+}
 
 function App() {
+  const [applications, setApplications] = useState<CloudApplication[]>([])
+  const [selectedApplication, setSelectedApplication] = useState<CloudApplication | null>(null)
+  const [deployments, setDeployments] = useState<Deployment[]>([])
+  const [selectedDeploymentId, setSelectedDeploymentId] = useState<string | null>(null)
+  const [deploymentEvents, setDeploymentEvents] = useState<DeploymentEvent[]>([])
 
-  /*
-   * =========================================================
-   * APPLICATION STATE
-   * =========================================================
-   */
+  const [name, setName] = useState('')
+  const [repositoryUrl, setRepositoryUrl] = useState('')
+  const [defaultBranch, setDefaultBranch] = useState('main')
+  const [imageTag, setImageTag] = useState('')
+  const [environment, setEnvironment] = useState<DeploymentEnvironment>('DEVELOPMENT')
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | DeploymentEnvironment>('ALL')
 
-  const [
-    applications,
-    setApplications,
-  ] = useState<CloudApplication[]>([])
+  const [isLoadingApps, setIsLoadingApps] = useState(true)
+  const [isLoadingDeployments, setIsLoadingDeployments] = useState(false)
+  const [isLoadingEvents, setIsLoadingEvents] = useState(false)
+  const [isCreatingApp, setIsCreatingApp] = useState(false)
+  const [isDeploying, setIsDeploying] = useState(false)
+  const [rollingBackId, setRollingBackId] = useState<string | null>(null)
 
-  const [
-    selectedApplication,
-    setSelectedApplication,
-  ] = useState<CloudApplication | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
-
-  /*
-   * =========================================================
-   * DEPLOYMENT STATE
-   * =========================================================
-   */
-
-  const [
-    deployments,
-    setDeployments,
-  ] = useState<Deployment[]>([])
-
-  /*
-   * AŞAMA 12
-   *
-   * Kullanıcının history içinden seçtiği deployment.
-   *
-   * Burada deployment objesinin tamamı yerine ID saklıyoruz.
-   * Çünkü polling sırasında deployment objesi yenilenebilir.
-   */
-  const [
-    selectedDeploymentId,
-    setSelectedDeploymentId,
-  ] = useState<string | null>(null)
-
-
-  /*
-   * Seçilen deployment'ın timeline event'leri.
-   */
-  const [
-    deploymentEvents,
-    setDeploymentEvents,
-  ] = useState<DeploymentEvent[]>([])
-
-
-  /*
-   * =========================================================
-   * FORM STATE
-   * =========================================================
-   */
-
-  const [
-    name,
-    setName,
-  ] = useState('')
-
-  const [
-    repositoryUrl,
-    setRepositoryUrl,
-  ] = useState('')
-
-  const [
-    imageTag,
-    setImageTag,
-  ] = useState('')
-
-  const [
-    environment,
-    setEnvironment,
-  ] = useState<DeploymentEnvironment>(
-    'DEVELOPMENT',
-  )
-
-
-  /*
-   * =========================================================
-   * UI STATE
-   * =========================================================
-   */
-
-  const [
-    error,
-    setError,
-  ] = useState<string | null>(null)
-
-
-  /*
-   * ID'sini sakladığımız deployment'ın
-   * güncel halini deployment listesinden buluyoruz.
-   *
-   * Polling deployment listesini yenilediğinde
-   * bu değer de otomatik güncellenecek.
-   */
   const selectedDeployment =
-    deployments.find(
-      deployment =>
-        deployment.id === selectedDeploymentId,
-    ) ?? null
+    deployments.find((deployment) => deployment.id === selectedDeploymentId) ?? null
 
+  const filteredDeployments = useMemo(() => {
+    if (historyFilter === 'ALL') {
+      return deployments
+    }
+    return deployments.filter((d) => d.environment === historyFilter)
+  }, [deployments, historyFilter])
 
-  /*
-   * =========================================================
-   * APPLICATION LOAD
-   * =========================================================
-   */
+  const deploymentStats = useMemo(() => {
+    const succeeded = deployments.filter((d) => d.status === 'SUCCEEDED').length
+    const active = deployments.filter((d) => d.status === 'QUEUED' || d.status === 'RUNNING').length
 
-  async function loadApplications() {
+    return {
+      total: deployments.length,
+      succeeded,
+      active,
+    }
+  }, [deployments])
 
+  async function loadApplications(selectFirstIfEmpty = false) {
     try {
-
-      setError(null)
-
-      const result =
-        await getApplications()
-
+      const result = await getApplications()
       setApplications(result)
+      setError(null)
 
-      /*
-       * Henüz application seçilmemişse
-       * ilk application otomatik seçilir.
-       */
-      if (
-        result.length > 0
-        && selectedApplication === null
-      ) {
-        setSelectedApplication(
-          result[0],
-        )
+      if (selectFirstIfEmpty && result.length > 0) {
+        setSelectedApplication((prev) => prev ?? result[0])
       }
-
     } catch (err) {
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Applications could not be loaded.',
-      )
-
+      setError(err instanceof Error ? err.message : 'Applications could not be loaded.')
+    } finally {
+      setIsLoadingApps(false)
     }
   }
 
-
-  /*
-   * =========================================================
-   * DEPLOYMENT LOAD
-   * =========================================================
-   */
-
-  async function loadDeployments(
-    application: CloudApplication,
-  ) {
-
+  async function loadDeployments(application: CloudApplication, silent = false) {
     try {
-
-      setError(null)
-
-      const result =
-        await getDeployments(
-          application.id,
-        )
-
+      if (!silent) {
+        setIsLoadingDeployments(true)
+      }
+      const result = await getDeployments(application.id)
       setDeployments(result)
-
     } catch (err) {
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Deployments could not be loaded.',
-      )
-
+      setError(err instanceof Error ? err.message : 'Deployments could not be loaded.')
+    } finally {
+      if (!silent) {
+        setIsLoadingDeployments(false)
+      }
     }
   }
 
-
-  /*
-   * =========================================================
-   * DEPLOYMENT EVENT LOAD
-   *
-   * AŞAMA 12
-   * =========================================================
-   */
-
-  async function loadDeploymentEvents(
-    deploymentId: string,
-  ) {
-
+  async function loadDeploymentEvents(deploymentId: string, silent = false) {
     try {
-
-      setError(null)
-
-      const result =
-        await getDeploymentEvents(
-          deploymentId,
-        )
-
+      if (!silent) {
+        setIsLoadingEvents(true)
+      }
+      const result = await getDeploymentEvents(deploymentId)
       setDeploymentEvents(result)
-
     } catch (err) {
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Deployment timeline could not be loaded.',
-      )
-
+      setError(err instanceof Error ? err.message : 'Deployment timeline could not be loaded.')
+    } finally {
+      if (!silent) {
+        setIsLoadingEvents(false)
+      }
     }
   }
-
-
-  /*
-   * =========================================================
-   * SAYFA İLK AÇILDIĞINDA APPLICATION'LARI GETİR
-   * =========================================================
-   */
 
   useEffect(() => {
+    let active = true
 
-    void loadApplications()
+    getApplications()
+      .then((result) => {
+        if (!active) return
+        setApplications(result)
+        setError(null)
+        if (result.length > 0) {
+          setSelectedApplication((prev) => prev ?? result[0])
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Applications could not be loaded.')
+      })
+      .finally(() => {
+        if (active) {
+          setIsLoadingApps(false)
+        }
+      })
 
+    return () => {
+      active = false
+    }
   }, [])
 
-
-  /*
-   * =========================================================
-   * APPLICATION DEĞİŞTİĞİNDE DEPLOYMENT'LARI GETİR
-   * =========================================================
-   */
-
   useEffect(() => {
-
     if (!selectedApplication) {
-      setDeployments([])
-      setSelectedDeploymentId(null)
-      setDeploymentEvents([])
       return
     }
 
-    setSelectedDeploymentId(null)
-    setDeploymentEvents([])
+    let active = true
 
-    void loadDeployments(
-      selectedApplication,
-    )
+    getDeployments(selectedApplication.id)
+      .then((result) => {
+        if (!active) return
+        setDeployments(result)
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Deployments could not be loaded.')
+      })
 
+    return () => {
+      active = false
+    }
   }, [selectedApplication])
 
-
-  /*
-   * =========================================================
-   * AŞAMA 12
-   *
-   * DEPLOYMENT SEÇİLDİĞİNDE TIMELINE'I GETİR
-   * =========================================================
-   */
-
   useEffect(() => {
-
     if (!selectedDeploymentId) {
-
-      setDeploymentEvents([])
-
       return
     }
 
-    void loadDeploymentEvents(
-      selectedDeploymentId,
-    )
+    let active = true
 
+    getDeploymentEvents(selectedDeploymentId)
+      .then((result) => {
+        if (!active) return
+        setDeploymentEvents(result)
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Deployment timeline could not be loaded.')
+      })
+
+    return () => {
+      active = false
+    }
   }, [selectedDeploymentId])
 
-
-  /*
-   * =========================================================
-   * AŞAMA 13
-   *
-   * ACTIVE DEPLOYMENT VARSA 3 SANİYEDE BİR YENİLE
-   * =========================================================
-   */
-
-  const hasActiveDeployment =
-    deployments.some(
-      deployment =>
-        deployment.status === 'QUEUED'
-        || deployment.status === 'RUNNING',
-    )
-
+  const hasActiveDeployment = deployments.some(
+    (deployment) => deployment.status === 'QUEUED' || deployment.status === 'RUNNING',
+  )
 
   useEffect(() => {
-
-    /*
-     * Application seçilmemişse polling yapma.
-     */
-    if (!selectedApplication) {
+    if (!selectedApplication || !hasActiveDeployment) {
       return
     }
 
-    /*
-     * QUEUED veya RUNNING deployment yoksa
-     * polling'e gerek yok.
-     */
-    if (!hasActiveDeployment) {
-      return
-    }
+    const interval = window.setInterval(() => {
+      void loadDeployments(selectedApplication, true)
 
+      if (selectedDeploymentId) {
+        void loadDeploymentEvents(selectedDeploymentId, true)
+      }
+    }, 3000)
 
-    /*
-     * 3 saniyede bir çalışacak timer.
-     */
-    const interval =
-      window.setInterval(
-        () => {
-
-          /*
-           * Deployment listesini tekrar backend'den al.
-           */
-          void loadDeployments(
-            selectedApplication,
-          )
-
-
-          /*
-           * Kullanıcı bir deployment timeline'ı
-           * görüntülüyorsa event'leri de yenile.
-           */
-          if (selectedDeploymentId) {
-
-            void loadDeploymentEvents(
-              selectedDeploymentId,
-            )
-
-          }
-
-        },
-        3000,
-      )
-
-
-    /*
-     * Component yeniden render edildiğinde
-     * veya polling artık gerekmediğinde
-     * eski timer'ı temizle.
-     */
     return () => {
-
-      window.clearInterval(
-        interval,
-      )
-
+      window.clearInterval(interval)
     }
+  }, [selectedApplication, selectedDeploymentId, hasActiveDeployment])
 
-  }, [
-    selectedApplication,
-    selectedDeploymentId,
-    hasActiveDeployment,
-  ])
-
-
-  /*
-   * =========================================================
-   * APPLICATION CREATE
-   * =========================================================
-   */
-
-  async function handleCreateApplication(
-    event: FormEvent,
-  ) {
-
+  async function handleCreateApplication(event: FormEvent) {
     event.preventDefault()
 
+    const trimmedName = name.trim()
+    const trimmedRepo = repositoryUrl.trim()
+    const trimmedBranch = defaultBranch.trim() || 'main'
+
+    if (!trimmedName || !trimmedRepo) {
+      setError('Application name and GitHub repository URL are required.')
+      return
+    }
+
     try {
-
+      setIsCreatingApp(true)
       setError(null)
+      setNotice(null)
 
-      const created =
-        await createApplication({
-          name,
-          repositoryUrl,
-          defaultBranch: 'main',
-        })
+      const created = await createApplication({
+        name: trimmedName,
+        repositoryUrl: trimmedRepo,
+        defaultBranch: trimmedBranch,
+      })
 
       setName('')
       setRepositoryUrl('')
-
+      setDefaultBranch('main')
       await loadApplications()
-
-      /*
-       * Yeni application'ı otomatik seç.
-       */
-      setSelectedApplication(
-        created,
-      )
-
+      setDeployments([])
+      setSelectedDeploymentId(null)
+      setDeploymentEvents([])
+      setSelectedApplication(created)
+      setNotice(`Application "${created.name}" registered.`)
     } catch (err) {
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Application creation failed.',
-      )
-
+      setError(err instanceof Error ? err.message : 'Application creation failed.')
+    } finally {
+      setIsCreatingApp(false)
     }
   }
 
-
-  /*
-   * =========================================================
-   * DEPLOYMENT CREATE
-   * =========================================================
-   */
-
-  async function handleDeploy(
-    event: FormEvent,
-  ) {
-
+  async function handleDeploy(event: FormEvent) {
     event.preventDefault()
 
     if (!selectedApplication) {
+      setError('Please select an application first.')
+      return
+    }
+
+    const trimmedTag = imageTag.trim()
+    if (!trimmedTag) {
+      setError('Please enter an immutable image tag or Git SHA.')
       return
     }
 
     try {
-
+      setIsDeploying(true)
       setError(null)
+      setNotice(null)
 
-      const createdDeployment =
-        await createDeployment(
-          selectedApplication.id,
-          {
-            environment,
-            imageTag,
-          },
-        )
+      const createdDeployment = await createDeployment(selectedApplication.id, {
+        environment,
+        imageTag: trimmedTag,
+      })
 
       setImageTag('')
+      setSelectedDeploymentId(createdDeployment.id)
+      setNotice(`Deployment started · ID: ${createdDeployment.id}`)
 
-      /*
-       * Yeni oluşturulan deployment'ı
-       * timeline için otomatik seçiyoruz.
-       */
-      setSelectedDeploymentId(
-        createdDeployment.id,
-      )
-
-
-      /*
-       * Backend mock orchestrator çok hızlı olduğu için
-       * kısa bir bekleme ardından listeyi tekrar alıyoruz.
-       */
-      await new Promise(
-        resolve =>
-          window.setTimeout(
-            resolve,
-            500,
-          ),
-      )
-
-      await loadDeployments(
-        selectedApplication,
-      )
-
-      await loadDeploymentEvents(
-        createdDeployment.id,
-      )
-
+      await new Promise((resolve) => window.setTimeout(resolve, 400))
+      await loadDeployments(selectedApplication, true)
+      await loadDeploymentEvents(createdDeployment.id, true)
     } catch (err) {
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Deployment creation failed.',
-      )
-
+      setError(err instanceof Error ? err.message : 'Deployment creation failed.')
+    } finally {
+      setIsDeploying(false)
     }
   }
 
-
-  /*
-   * =========================================================
-   * ROLLBACK
-   * =========================================================
-   */
-
-  async function handleRollback(
-    deploymentId: string,
-  ) {
-
+  async function handleRollback(deploymentId: string) {
     if (!selectedApplication) {
       return
     }
 
     try {
-
+      setRollingBackId(deploymentId)
       setError(null)
+      setNotice(null)
 
-      const rollback =
-        await rollbackDeployment(
-          deploymentId,
-        )
+      const rollback = await rollbackDeployment(deploymentId)
+      setSelectedDeploymentId(rollback.id)
+      setNotice(`Rollback started · ID: ${rollback.id}`)
 
-      /*
-       * Yeni rollback deployment'ını
-       * timeline'da otomatik seç.
-       */
-      setSelectedDeploymentId(
-        rollback.id,
-      )
-
-
-      await new Promise(
-        resolve =>
-          window.setTimeout(
-            resolve,
-            500,
-          ),
-      )
-
-      await loadDeployments(
-        selectedApplication,
-      )
-
-      await loadDeploymentEvents(
-        rollback.id,
-      )
-
+      await new Promise((resolve) => window.setTimeout(resolve, 400))
+      await loadDeployments(selectedApplication, true)
+      await loadDeploymentEvents(rollback.id, true)
     } catch (err) {
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Rollback failed.',
-      )
-
+      setError(err instanceof Error ? err.message : 'Rollback failed.')
+    } finally {
+      setRollingBackId(null)
     }
   }
 
-
-  /*
-   * =========================================================
-   * STATUS CSS CLASS
-   * =========================================================
-   */
-
-  function statusClass(
-    status: Deployment['status'],
-  ) {
-
-    return (
-      'status '
-      + status.toLowerCase()
-    )
+  function statusClass(status: Deployment['status']) {
+    return `badge badge-${status.toLowerCase()}`
   }
 
+  function shortSha(value: string) {
+    if (value.length <= 14) {
+      return value
+    }
 
-  /*
-   * =========================================================
-   * UI
-   * =========================================================
-   */
+    return `${value.slice(0, 8)}…${value.slice(-6)}`
+  }
+
+  function formatDate(value: string) {
+    return new Date(value).toLocaleString(undefined, {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  }
 
   return (
-
-    <main className="page">
-
-      {/* ============================================= */}
-      {/* HEADER                                        */}
-      {/* ============================================= */}
-
-      <header className="hero">
-
-        <div>
-
-          <p className="eyebrow">
-            SELF-SERVICE DELIVERY PLATFORM
-          </p>
-
-          <h1>
-            CloudForge
-          </h1>
-
-          <p className="hero-description">
-            Applications, deployments,
-            deployment history and rollback
-            from one control plane.
-          </p>
-
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-dot" aria-hidden="true" />
+          <div>
+            <h1>CloudForge</h1>
+            <p>Self-Service Delivery Control Plane</p>
+          </div>
         </div>
 
+        <div className="summary-strip" aria-label="Platform summary">
+          <div className="summary-item">
+            <span>Applications</span>
+            <strong>{applications.length}</strong>
+          </div>
+          <div className="summary-item">
+            <span>Deployments</span>
+            <strong>{deploymentStats.total}</strong>
+          </div>
+          <div className="summary-item">
+            <span>Succeeded</span>
+            <strong className="text-success">{deploymentStats.succeeded}</strong>
+          </div>
+          <div className="summary-item">
+            <span>Active</span>
+            <strong className="text-running">{deploymentStats.active}</strong>
+          </div>
+          <div className="env-pill">
+            <span className="live-dot" />
+            <span>{ENVIRONMENT_LABELS[environment]}</span>
+          </div>
+        </div>
       </header>
 
-
-      {/* ============================================= */}
-      {/* ERROR                                         */}
-      {/* ============================================= */}
-
-      {error && (
-
-        <div className="error">
-          {error}
-        </div>
-
-      )}
-
-
-      {/* ============================================= */}
-      {/* APPLICATION + DEPLOY                          */}
-      {/* ============================================= */}
-
-      <section className="grid">
-
-
-        {/* APPLICATIONS */}
-
-        <article className="panel">
-
-          <div className="panel-header">
-
-            <div>
-
-              <p className="panel-label">
-                REGISTRY
-              </p>
-
-              <h2>
-                Applications
-              </h2>
-
-            </div>
-
-            <span className="count">
-              {applications.length}
-            </span>
-
-          </div>
-
-
-          <form
-            onSubmit={
-              handleCreateApplication
-            }
-          >
-
-            <input
-              placeholder="Application name"
-              value={name}
-              onChange={
-                event =>
-                  setName(
-                    event.target.value,
-                  )
-              }
-              required
-            />
-
-            <input
-              placeholder="GitHub repository URL"
-              value={repositoryUrl}
-              onChange={
-                event =>
-                  setRepositoryUrl(
-                    event.target.value,
-                  )
-              }
-              required
-            />
-
-            <button
-              className="primary-button"
-              type="submit"
-            >
-              Add Application
+      <main className="container">
+        {error && (
+          <div className="banner banner-error" role="alert">
+            <span>{error}</span>
+            <button type="button" className="banner-close" onClick={() => setError(null)}>
+              Dismiss
             </button>
-
-          </form>
-
-
-          <div className="application-list">
-
-            {applications.length === 0 && (
-
-              <p className="empty">
-                No applications registered yet.
-              </p>
-
-            )}
-
-
-            {applications.map(
-              application => (
-
-                <button
-                  className={
-                    selectedApplication?.id
-                      === application.id
-                      ? 'application active'
-                      : 'application'
-                  }
-                  key={application.id}
-                  onClick={() =>
-                    setSelectedApplication(
-                      application,
-                    )
-                  }
-                >
-
-                  <div>
-
-                    <strong>
-                      {application.name}
-                    </strong>
-
-                    <small>
-                      {application.repositoryUrl}
-                    </small>
-
-                  </div>
-
-                  <span>
-                    {application.defaultBranch}
-                  </span>
-
-                </button>
-
-              ),
-            )}
-
           </div>
-
-        </article>
-
-
-        {/* DEPLOY */}
-
-        <article className="panel">
-
-          <div className="panel-header">
-
-            <div>
-
-              <p className="panel-label">
-                DELIVERY
-              </p>
-
-              <h2>
-                Deploy
-              </h2>
-
-            </div>
-
-          </div>
-
-
-          {selectedApplication ? (
-
-            <form
-              onSubmit={
-                handleDeploy
-              }
-            >
-
-              <div className="selected-app">
-
-                <span>
-                  Selected Application
-                </span>
-
-                <strong>
-                  {
-                    selectedApplication
-                      .name
-                  }
-                </strong>
-
-              </div>
-
-
-              <label>
-
-                Environment
-
-                <select
-                  value={environment}
-                  onChange={
-                    event =>
-                      setEnvironment(
-                        event.target
-                          .value as DeploymentEnvironment,
-                      )
-                  }
-                >
-
-                  <option value="DEVELOPMENT">
-                    Development
-                  </option>
-
-                  <option value="STAGING">
-                    Staging
-                  </option>
-
-                  <option value="PRODUCTION">
-                    Production
-                  </option>
-
-                </select>
-
-              </label>
-
-
-              <label>
-
-                Immutable Image Tag / Git SHA
-
-                <input
-                  placeholder="example: a1b2c3d4..."
-                  value={imageTag}
-                  onChange={
-                    event =>
-                      setImageTag(
-                        event.target.value,
-                      )
-                  }
-                  required
-                />
-
-              </label>
-
-
-              <button
-                className="primary-button"
-                type="submit"
-              >
-                Start Deployment
-              </button>
-
-            </form>
-
-          ) : (
-
-            <p className="empty">
-              Select an application first.
-            </p>
-
-          )}
-
-        </article>
-
-      </section>
-
-
-      {/* ============================================= */}
-      {/* DEPLOYMENT HISTORY                            */}
-      {/* ============================================= */}
-
-      <section className="panel">
-
-        <div className="panel-header">
-
-          <div>
-
-            <p className="panel-label">
-              DELIVERY HISTORY
-            </p>
-
-            <h2>
-              Deployment History
-            </h2>
-
-          </div>
-
-          <span className="count">
-            {deployments.length}
-          </span>
-
-        </div>
-
-
-        {deployments.length === 0 ? (
-
-          <p className="empty">
-            No deployments yet.
-          </p>
-
-        ) : (
-
-          <div className="deployment-list">
-
-            {deployments.map(
-              deployment => (
-
-                <article
-                  className={
-                    selectedDeploymentId
-                      === deployment.id
-                      ? 'deployment selected'
-                      : 'deployment'
-                  }
-                  key={deployment.id}
-                  onClick={() =>
-                    setSelectedDeploymentId(
-                      deployment.id,
-                    )
-                  }
-                >
-
-                  <div className="deployment-main">
-
-                    <strong>
-                      {
-                        deployment
-                          .environment
-                      }
-                    </strong>
-
-                    <p>
-                      {
-                        deployment
-                          .imageTag
-                      }
-                    </p>
-
-                    <small>
-                      {new Date(
-                        deployment
-                          .requestedAt,
-                      ).toLocaleString()}
-                    </small>
-
-                  </div>
-
-
-                  <span
-                    className={
-                      statusClass(
-                        deployment.status,
-                      )
-                    }
-                  >
-                    {deployment.status}
-                  </span>
-
-
-                  <button
-                    className="secondary-button"
-                    onClick={
-                      event => {
-
-                        /*
-                         * Rollback butonuna basınca
-                         * deployment card click event'i
-                         * tetiklenmesin.
-                         */
-                        event.stopPropagation()
-
-                        void handleRollback(
-                          deployment.id,
-                        )
-                      }
-                    }
-                  >
-                    Rollback
-                  </button>
-
-                </article>
-
-              ),
-            )}
-
-          </div>
-
         )}
 
-      </section>
-
-
-      {/* ============================================= */}
-      {/* AŞAMA 12                                      */}
-      {/* DEPLOYMENT TIMELINE                           */}
-      {/* ============================================= */}
-
-      {selectedDeployment && (
-
-        <section className="panel">
-
-          <div className="panel-header">
-
-            <div>
-
-              <p className="panel-label">
-                EXECUTION TIMELINE
-              </p>
-
-              <h2>
-                Deployment Timeline
-              </h2>
-
-            </div>
-
-
-            <span
-              className={
-                statusClass(
-                  selectedDeployment.status,
-                )
-              }
-            >
-              {selectedDeployment.status}
-            </span>
-
+        {notice && (
+          <div className="banner banner-success" role="status">
+            <span>{notice}</span>
+            <button type="button" className="banner-close" onClick={() => setNotice(null)}>
+              Dismiss
+            </button>
           </div>
+        )}
 
-
-          <div className="timeline-summary">
-
-            <div>
-
-              <span>
-                Environment
-              </span>
-
-              <strong>
-                {
-                  selectedDeployment
-                    .environment
-                }
-              </strong>
-
+        <section className="top-grid">
+          <article className="card">
+            <div className="card-header">
+              <div>
+                <span className="eyebrow">Application Registry</span>
+                <h2>Applications</h2>
+              </div>
+              <span className="pill-count">{applications.length}</span>
             </div>
 
+            <form className="app-form" onSubmit={handleCreateApplication}>
+              <input
+                aria-label="Application name"
+                placeholder="Application name (e.g. demo-app)"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                disabled={isCreatingApp}
+                required
+              />
+              <input
+                aria-label="GitHub repository URL"
+                placeholder="https://github.com/org/repo"
+                value={repositoryUrl}
+                onChange={(event) => setRepositoryUrl(event.target.value)}
+                disabled={isCreatingApp}
+                required
+              />
+              <div className="form-inline-row">
+                <input
+                  aria-label="Default branch"
+                  placeholder="Branch (main)"
+                  value={defaultBranch}
+                  onChange={(event) => setDefaultBranch(event.target.value)}
+                  disabled={isCreatingApp}
+                />
+                <button className="btn-primary" type="submit" disabled={isCreatingApp}>
+                  {isCreatingApp ? 'Adding...' : '+ Add Application'}
+                </button>
+              </div>
+            </form>
 
-            <div>
+            {isLoadingApps ? (
+              <p className="empty-state">Loading applications...</p>
+            ) : applications.length === 0 ? (
+              <p className="empty-state">No applications registered yet.</p>
+            ) : (
+              <ul className="app-list">
+                {applications.map((app) => {
+                  const isSelected = selectedApplication?.id === app.id
+                  return (
+                    <li key={app.id}>
+                      <button
+                        type="button"
+                        className={`app-item ${isSelected ? 'app-item-active' : ''}`}
+                        onClick={() => {
+                          setSelectedDeploymentId(null)
+                          setDeploymentEvents([])
+                          setSelectedApplication(app)
+                        }}
+                      >
+                        <div className="app-item-main">
+                          <strong>{app.name}</strong>
+                          <span className="app-url" title={app.repositoryUrl}>
+                            {app.repositoryUrl}
+                          </span>
+                        </div>
+                        <span className="branch-tag">{app.defaultBranch}</span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </article>
 
-              <span>
-                Image
-              </span>
-
-              <strong>
-                {
-                  selectedDeployment
-                    .imageTag
-                }
-              </strong>
-
-            </div>
-
-
-            <div>
-
-              <span>
-                Deployment ID
-              </span>
-
-              <strong className="mono">
-                {
-                  selectedDeployment.id
-                }
-              </strong>
-
-            </div>
-
-          </div>
-
-
-          {deploymentEvents.length === 0 ? (
-
-            <p className="empty">
-              No deployment events available.
-            </p>
-
-          ) : (
-
-            <div className="timeline">
-
-              {deploymentEvents.map(
-                (event, index) => (
-
-                  <article
-                    className="timeline-event"
-                    key={event.id}
-                  >
-
-                    <div className="timeline-marker">
-
-                      <span>
-                        {index + 1}
-                      </span>
-
-                    </div>
-
-
-                    <div className="timeline-content">
-
-                      <div className="timeline-title">
-
-                        <strong>
-                          {event.eventType}
-                        </strong>
-
-                        <span>
-                          {new Date(
-                            event.createdAt,
-                          ).toLocaleString()}
-                        </span>
-
-                      </div>
-
-
-                      {event.message && (
-
-                        <p>
-                          {event.message}
-                        </p>
-
-                      )}
-
-                    </div>
-
-                  </article>
-
-                ),
+          <article className="card">
+            <div className="card-header">
+              <div>
+                <span className="eyebrow">New Delivery</span>
+                <h2>Deploy Release</h2>
+              </div>
+              {selectedApplication && (
+                <span className="selected-chip">{selectedApplication.name}</span>
               )}
-
             </div>
 
-          )}
+            {!selectedApplication ? (
+              <p className="empty-state">Select an application from the left to start a deployment.</p>
+            ) : (
+              <form className="deploy-form" onSubmit={handleDeploy}>
+                <div className="selected-app-meta">
+                  <div>
+                    <small>Repository</small>
+                    <p title={selectedApplication.repositoryUrl}>{selectedApplication.repositoryUrl}</p>
+                  </div>
+                  <div>
+                    <small>Branch</small>
+                    <p>{selectedApplication.defaultBranch}</p>
+                  </div>
+                </div>
 
+                <div className="deploy-fields">
+                  <label className="field">
+                    <span>Environment</span>
+                    <select
+                      value={environment}
+                      onChange={(event) => setEnvironment(event.target.value as DeploymentEnvironment)}
+                      disabled={isDeploying}
+                    >
+                      <option value="DEVELOPMENT">Development</option>
+                      <option value="STAGING">Staging</option>
+                      <option value="PRODUCTION">Production</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    <span>Immutable Image Tag / Git SHA</span>
+                    <input
+                      placeholder="e.g. a1b2c3d4... or v1.0.0"
+                      value={imageTag}
+                      onChange={(event) => setImageTag(event.target.value)}
+                      disabled={isDeploying}
+                      required
+                    />
+                  </label>
+                </div>
+
+                <p className="helper-text">
+                  CloudForge records the request in PostgreSQL, triggers Jenkins with this immutable tag,
+                  and tracks status updates via secure callback.
+                </p>
+
+                <button className="btn-primary btn-block" type="submit" disabled={isDeploying}>
+                  {isDeploying ? 'Starting Deployment...' : 'Start Deployment'}
+                </button>
+              </form>
+            )}
+          </article>
         </section>
 
-      )}
+        <section className="bottom-grid">
+          <article className="card">
+            <div className="card-header">
+              <div>
+                <span className="eyebrow">History</span>
+                <h2>Deployment History</h2>
+              </div>
+              <div className="header-right">
+                {hasActiveDeployment && <span className="live-badge">Live polling</span>}
+                <select
+                  aria-label="Filter deployments by environment"
+                  className="filter-select"
+                  value={historyFilter}
+                  onChange={(event) =>
+                    setHistoryFilter(event.target.value as 'ALL' | DeploymentEnvironment)
+                  }
+                >
+                  <option value="ALL">All Envs</option>
+                  <option value="DEVELOPMENT">Development</option>
+                  <option value="STAGING">Staging</option>
+                  <option value="PRODUCTION">Production</option>
+                </select>
+                <span className="pill-count">{filteredDeployments.length}</span>
+              </div>
+            </div>
 
-    </main>
+            {!selectedApplication ? (
+              <p className="empty-state">Select an application to view its deployment history.</p>
+            ) : isLoadingDeployments ? (
+              <p className="empty-state">Loading deployments...</p>
+            ) : filteredDeployments.length === 0 ? (
+              <p className="empty-state">No deployments found for this filter.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr>
+                      <th>Environment / Image</th>
+                      <th>Requested</th>
+                      <th>Status</th>
+                      <th className="align-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredDeployments.map((deployment) => {
+                      const isRowSelected = selectedDeploymentId === deployment.id
+                      const canRollback =
+                        deployment.status === 'SUCCEEDED' && rollingBackId === null
+                      const isRollingBackThis = rollingBackId === deployment.id
 
+                      return (
+                        <tr
+                          key={deployment.id}
+                          className={isRowSelected ? 'row-active' : ''}
+                          onClick={() => setSelectedDeploymentId(deployment.id)}
+                        >
+                          <td>
+                            <div className="env-row">
+                              <span className="env-tag">{deployment.environment}</span>
+                              {deployment.rollbackOfDeploymentId && (
+                                <span className="rollback-tag">Rollback</span>
+                              )}
+                            </div>
+                            <code className="sha-code" title={deployment.imageTag}>
+                              {shortSha(deployment.imageTag)}
+                            </code>
+                          </td>
+                          <td className="date-cell">{formatDate(deployment.requestedAt)}</td>
+                          <td>
+                            <span className={statusClass(deployment.status)}>
+                              {deployment.status}
+                            </span>
+                          </td>
+                          <td className="align-right">
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              disabled={!canRollback}
+                              title={
+                                deployment.status === 'SUCCEEDED'
+                                  ? 'Roll back to this release'
+                                  : 'Rollback is only available for SUCCEEDED deployments'
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                void handleRollback(deployment.id)
+                              }}
+                            >
+                              {isRollingBackThis ? 'Rolling back...' : 'Rollback'}
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </article>
+
+          <article className="card">
+            <div className="card-header">
+              <div>
+                <span className="eyebrow">Execution Timeline</span>
+                <h2>Deployment Events</h2>
+              </div>
+              {selectedDeployment && (
+                <span className={statusClass(selectedDeployment.status)}>
+                  {selectedDeployment.status}
+                </span>
+              )}
+            </div>
+
+            {!selectedDeployment ? (
+              <p className="empty-state">
+                Click any row in Deployment History to inspect its step-by-step execution timeline.
+              </p>
+            ) : isLoadingEvents ? (
+              <p className="empty-state">Loading timeline events...</p>
+            ) : (
+              <div className="timeline-body">
+                <div className="timeline-meta">
+                  <div>
+                    <small>Deployment ID</small>
+                    <code title={selectedDeployment.id}>{shortSha(selectedDeployment.id)}</code>
+                  </div>
+                  <div>
+                    <small>Image Tag</small>
+                    <code title={selectedDeployment.imageTag}>
+                      {shortSha(selectedDeployment.imageTag)}
+                    </code>
+                  </div>
+                </div>
+
+                {selectedDeployment.failureReason && (
+                  <div className="failure-box" role="status">
+                    <small>Failure Reason</small>
+                    <p>{selectedDeployment.failureReason}</p>
+                  </div>
+                )}
+
+                {deploymentEvents.length === 0 ? (
+                  <p className="empty-state">No timeline events recorded yet.</p>
+                ) : (
+                  <ol className="timeline-list">
+                    {deploymentEvents.map((eventItem, index) => (
+                      <li key={eventItem.id} className="timeline-item">
+                        <span className="timeline-step">{index + 1}</span>
+                        <div className="timeline-content">
+                          <div className="timeline-top">
+                            <strong>{eventItem.eventType}</strong>
+                            <span>{formatDate(eventItem.createdAt)}</span>
+                          </div>
+                          {eventItem.message && <p>{eventItem.message}</p>}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
+          </article>
+        </section>
+      </main>
+    </div>
   )
 }
 
