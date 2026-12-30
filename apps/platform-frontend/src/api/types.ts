@@ -51,4 +51,8 @@ export interface AwsConnectionStatus {
   accountId: string | null
   callerArn: string | null
   updatedAt: string | null
+  provisioned: boolean
+  ecrRepositoryUri: string | null
+  ecsClusterArn: string | null
+  albDnsName: string | null
 }

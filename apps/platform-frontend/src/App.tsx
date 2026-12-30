@@ -9,11 +9,13 @@ import {
   connectAws,
   createApplication,
   createDeployment,
+  destroyAwsRuntime,
   disconnectAws,
   getApplications,
   getAwsStatus,
   getDeploymentEvents,
   getDeployments,
+  provisionAwsRuntime,
   rollbackDeployment,
 } from './api/cloudforge'
 
@@ -63,6 +65,7 @@ function App() {
   const [awsAccessKeyId, setAwsAccessKeyId] = useState('')
   const [awsSecretAccessKey, setAwsSecretAccessKey] = useState('')
   const [isConnectingAws, setIsConnectingAws] = useState(false)
+  const [isProvisioningAws, setIsProvisioningAws] = useState(false)
   const [awsModalError, setAwsModalError] = useState<string | null>(null)
 
   const selectedDeployment =
@@ -378,6 +381,34 @@ function App() {
     }
   }
 
+  async function handleProvisionAws() {
+    try {
+      setIsProvisioningAws(true)
+      setAwsModalError(null)
+      const status = await provisionAwsRuntime()
+      setAwsStatus(status)
+      setNotice(`AWS Runtime ready · http://${status.albDnsName}`)
+    } catch (err) {
+      setAwsModalError(err instanceof Error ? err.message : 'AWS provisioning failed.')
+    } finally {
+      setIsProvisioningAws(false)
+    }
+  }
+
+  async function handleDestroyAwsRuntime() {
+    try {
+      setIsProvisioningAws(true)
+      setAwsModalError(null)
+      const status = await destroyAwsRuntime()
+      setAwsStatus(status)
+      setNotice('AWS Runtime resources destroyed.')
+    } catch (err) {
+      setAwsModalError(err instanceof Error ? err.message : 'AWS runtime cleanup failed.')
+    } finally {
+      setIsProvisioningAws(false)
+    }
+  }
+
   function statusClass(status: Deployment['status']) {
     return `badge badge-${status.toLowerCase()}`
   }
@@ -442,7 +473,11 @@ function App() {
           >
             <span className={`aws-dot ${awsStatus?.connected ? 'aws-dot-on' : ''}`} />
             <span>
-              {awsStatus?.connected ? `AWS: ${awsStatus.accountId}` : 'Connect AWS'}
+              {awsStatus?.connected
+                ? awsStatus.provisioned
+                  ? `AWS Live: ${awsStatus.accountId}`
+                  : `AWS: ${awsStatus.accountId}`
+                : 'Connect AWS'}
             </span>
           </button>
         </div>
@@ -595,8 +630,9 @@ function App() {
                 </div>
 
                 <p className="helper-text">
-                  CloudForge records the request in PostgreSQL, triggers Jenkins with this immutable tag,
-                  and tracks status updates via secure callback.
+                  {awsStatus?.provisioned
+                    ? 'AWS Runtime active: CloudForge will build from GitHub, push to ECR, and deploy to ECS Fargate.'
+                    : 'CloudForge records the request in PostgreSQL, triggers Jenkins with this immutable tag, and tracks status updates via secure callback.'}
                 </p>
 
                 <button className="btn-primary btn-block" type="submit" disabled={isDeploying}>
@@ -812,6 +848,42 @@ function App() {
                 <div className="aws-arn-row">
                   <small>Access Key</small>
                   <code>{awsStatus.maskedAccessKeyId}</code>
+                </div>
+                <div className="aws-arn-row aws-runtime-actions">
+                  {awsStatus.provisioned ? (
+                    <>
+                      <div>
+                        <small>Live AWS ALB URL</small>
+                        <a
+                          href={`http://${awsStatus.albDnsName}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="alb-link"
+                        >
+                          {`http://${awsStatus.albDnsName}`}
+                        </a>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={isProvisioningAws || isConnectingAws}
+                        onClick={() => void handleDestroyAwsRuntime()}
+                      >
+                        {isProvisioningAws ? 'Destroying...' : 'Destroy Runtime'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary btn-block"
+                      disabled={isProvisioningAws || isConnectingAws}
+                      onClick={() => void handleProvisionAws()}
+                    >
+                      {isProvisioningAws
+                        ? 'Provisioning ECR + ALB + ECS...'
+                        : 'Provision AWS Runtime (ECR + ALB + ECS)'}
+                    </button>
+                  )}
                 </div>
               </div>
             )}

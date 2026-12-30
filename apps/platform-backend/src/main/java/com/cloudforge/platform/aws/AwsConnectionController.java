@@ -13,9 +13,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class AwsConnectionController {
 
     private final AwsConnectionService service;
+    private final AwsProvisioningService provisioningService;
 
-    public AwsConnectionController(AwsConnectionService service) {
+    public AwsConnectionController(
+        AwsConnectionService service,
+        AwsProvisioningService provisioningService
+    ) {
         this.service = service;
+        this.provisioningService = provisioningService;
     }
 
     @GetMapping("/status")
@@ -31,5 +36,15 @@ public class AwsConnectionController {
     @DeleteMapping("/disconnect")
     public AwsConnectionResponse disconnect() {
         return service.disconnect();
+    }
+
+    @PostMapping("/provision")
+    public AwsConnectionResponse provision() {
+        return provisioningService.provision();
+    }
+
+    @DeleteMapping("/runtime")
+    public AwsConnectionResponse destroyRuntime() {
+        return provisioningService.destroyRuntime();
     }
 }

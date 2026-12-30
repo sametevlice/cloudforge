@@ -1,0 +1,15 @@
+ALTER TABLE aws_connections
+    ADD COLUMN provisioned BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN vpc_id VARCHAR(64),
+    ADD COLUMN subnet_ids VARCHAR(512),
+    ADD COLUMN alb_security_group_id VARCHAR(64),
+    ADD COLUMN ecs_security_group_id VARCHAR(64),
+    ADD COLUMN ecr_repository_name VARCHAR(128),
+    ADD COLUMN ecr_repository_uri VARCHAR(512),
+    ADD COLUMN ecs_cluster_arn VARCHAR(512),
+    ADD COLUMN ecs_execution_role_arn VARCHAR(512),
+    ADD COLUMN alb_arn VARCHAR(512),
+    ADD COLUMN alb_dns_name VARCHAR(512),
+    ADD COLUMN target_group_arn VARCHAR(512),
+    ADD COLUMN listener_arn VARCHAR(512),
+    ADD COLUMN log_group_name VARCHAR(256);

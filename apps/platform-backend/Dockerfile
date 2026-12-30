@@ -15,6 +15,8 @@ FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends git docker.io && rm -rf /var/lib/apt/lists/*
+
 RUN rm -f /usr/bin/pebble
 
 RUN useradd \

@@ -128,3 +128,15 @@ export function disconnectAws() {
     method: 'DELETE',
   })
 }
+
+export function provisionAwsRuntime() {
+  return request<AwsConnectionStatus>('/aws/provision', {
+    method: 'POST',
+  })
+}
+
+export function destroyAwsRuntime() {
+  return request<AwsConnectionStatus>('/aws/runtime', {
+    method: 'DELETE',
+  })
+}

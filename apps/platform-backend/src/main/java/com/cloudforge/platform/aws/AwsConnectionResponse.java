@@ -8,10 +8,14 @@ public record AwsConnectionResponse(
     String maskedAccessKeyId,
     String accountId,
     String callerArn,
-    Instant updatedAt
+    Instant updatedAt,
+    boolean provisioned,
+    String ecrRepositoryUri,
+    String ecsClusterArn,
+    String albDnsName
 ) {
     public static AwsConnectionResponse disconnected() {
-        return new AwsConnectionResponse(false, null, null, null, null, null);
+        return new AwsConnectionResponse(false, null, null, null, null, null, false, null, null, null);
     }
 
     public static AwsConnectionResponse from(AwsConnection connection) {
@@ -21,7 +25,11 @@ public record AwsConnectionResponse(
             maskKey(connection.getAccessKeyId()),
             connection.getAccountId(),
             connection.getCallerArn(),
-            connection.getUpdatedAt()
+            connection.getUpdatedAt(),
+            connection.isProvisioned(),
+            connection.getEcrRepositoryUri(),
+            connection.getEcsClusterArn(),
+            connection.getAlbDnsName()
         );
     }
 
