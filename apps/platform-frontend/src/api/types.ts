@@ -43,3 +43,12 @@ export interface DeploymentEvent {
   message: string | null
   createdAt: string
 }
+
+export interface AwsConnectionStatus {
+  connected: boolean
+  region: string | null
+  maskedAccessKeyId: string | null
+  accountId: string | null
+  callerArn: string | null
+  updatedAt: string | null
+}

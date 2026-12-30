@@ -6,15 +6,19 @@ import {
 } from 'react'
 
 import {
+  connectAws,
   createApplication,
   createDeployment,
+  disconnectAws,
   getApplications,
+  getAwsStatus,
   getDeploymentEvents,
   getDeployments,
   rollbackDeployment,
 } from './api/cloudforge'
 
 import type {
+  AwsConnectionStatus,
   CloudApplication,
   Deployment,
   DeploymentEnvironment,
@@ -52,6 +56,14 @@ function App() {
 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  const [awsStatus, setAwsStatus] = useState<AwsConnectionStatus | null>(null)
+  const [isAwsModalOpen, setIsAwsModalOpen] = useState(false)
+  const [awsRegion, setAwsRegion] = useState('eu-central-1')
+  const [awsAccessKeyId, setAwsAccessKeyId] = useState('')
+  const [awsSecretAccessKey, setAwsSecretAccessKey] = useState('')
+  const [isConnectingAws, setIsConnectingAws] = useState(false)
+  const [awsModalError, setAwsModalError] = useState<string | null>(null)
 
   const selectedDeployment =
     deployments.find((deployment) => deployment.id === selectedDeploymentId) ?? null
@@ -142,6 +154,16 @@ function App() {
         if (active) {
           setIsLoadingApps(false)
         }
+      })
+
+    getAwsStatus()
+      .then((status) => {
+        if (active) {
+          setAwsStatus(status)
+        }
+      })
+      .catch(() => {
+        // Non-blocking: AWS connection starts disconnected if unavailable
       })
 
     return () => {
@@ -316,6 +338,46 @@ function App() {
     }
   }
 
+  async function handleConnectAws(event: FormEvent) {
+    event.preventDefault()
+
+    try {
+      setIsConnectingAws(true)
+      setAwsModalError(null)
+
+      const status = await connectAws({
+        region: awsRegion,
+        accessKeyId: awsAccessKeyId,
+        secretAccessKey: awsSecretAccessKey,
+      })
+
+      setAwsStatus(status)
+      setAwsAccessKeyId('')
+      setAwsSecretAccessKey('')
+      setIsAwsModalOpen(false)
+      setNotice(`AWS connected · Account ${status.accountId} (${status.region})`)
+    } catch (err) {
+      setAwsModalError(err instanceof Error ? err.message : 'AWS connection failed.')
+    } finally {
+      setIsConnectingAws(false)
+    }
+  }
+
+  async function handleDisconnectAws() {
+    try {
+      setIsConnectingAws(true)
+      setAwsModalError(null)
+      const status = await disconnectAws()
+      setAwsStatus(status)
+      setIsAwsModalOpen(false)
+      setNotice('AWS account disconnected.')
+    } catch (err) {
+      setAwsModalError(err instanceof Error ? err.message : 'Disconnect failed.')
+    } finally {
+      setIsConnectingAws(false)
+    }
+  }
+
   function statusClass(status: Deployment['status']) {
     return `badge badge-${status.toLowerCase()}`
   }
@@ -370,6 +432,19 @@ function App() {
             <span className="live-dot" />
             <span>{ENVIRONMENT_LABELS[environment]}</span>
           </div>
+          <button
+            type="button"
+            className={`aws-pill ${awsStatus?.connected ? 'aws-pill-connected' : ''}`}
+            onClick={() => {
+              setAwsModalError(null)
+              setIsAwsModalOpen(true)
+            }}
+          >
+            <span className={`aws-dot ${awsStatus?.connected ? 'aws-dot-on' : ''}`} />
+            <span>
+              {awsStatus?.connected ? `AWS: ${awsStatus.accountId}` : 'Connect AWS'}
+            </span>
+          </button>
         </div>
       </header>
 
@@ -696,6 +771,114 @@ function App() {
           </article>
         </section>
       </main>
+
+      {isAwsModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="aws-modal-title"
+          onClick={() => setIsAwsModalOpen(false)}
+        >
+          <div className="modal-card" onClick={(event) => event.stopPropagation()}>
+            <div className="card-header">
+              <div>
+                <span className="eyebrow">AWS Account Setup</span>
+                <h2 id="aws-modal-title">Connect AWS Account</h2>
+              </div>
+              <button
+                type="button"
+                className="banner-close"
+                onClick={() => setIsAwsModalOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {awsStatus?.connected && (
+              <div className="aws-connected-box">
+                <div>
+                  <small>Connected Account</small>
+                  <strong>{awsStatus.accountId}</strong>
+                </div>
+                <div>
+                  <small>Region</small>
+                  <strong>{awsStatus.region}</strong>
+                </div>
+                <div className="aws-arn-row">
+                  <small>Verified IAM Identity</small>
+                  <code>{awsStatus.callerArn}</code>
+                </div>
+                <div className="aws-arn-row">
+                  <small>Access Key</small>
+                  <code>{awsStatus.maskedAccessKeyId}</code>
+                </div>
+              </div>
+            )}
+
+            {awsModalError && (
+              <div className="banner banner-error" role="alert" style={{ marginBottom: 12 }}>
+                <span>{awsModalError}</span>
+              </div>
+            )}
+
+            <form className="app-form" onSubmit={handleConnectAws}>
+              <label className="field">
+                <span>AWS Region</span>
+                <select
+                  value={awsRegion}
+                  onChange={(event) => setAwsRegion(event.target.value)}
+                  disabled={isConnectingAws}
+                >
+                  <option value="eu-central-1">eu-central-1 (Frankfurt)</option>
+                  <option value="eu-west-1">eu-west-1 (Ireland)</option>
+                  <option value="us-east-1">us-east-1 (N. Virginia)</option>
+                  <option value="us-west-2">us-west-2 (Oregon)</option>
+                </select>
+              </label>
+
+              <label className="field">
+                <span>IAM Access Key ID</span>
+                <input
+                  placeholder="AKIA..."
+                  value={awsAccessKeyId}
+                  onChange={(event) => setAwsAccessKeyId(event.target.value)}
+                  disabled={isConnectingAws}
+                  required
+                />
+              </label>
+
+              <label className="field">
+                <span>IAM Secret Access Key</span>
+                <input
+                  type="password"
+                  placeholder="••••••••••••••••"
+                  value={awsSecretAccessKey}
+                  onChange={(event) => setAwsSecretAccessKey(event.target.value)}
+                  disabled={isConnectingAws}
+                  required
+                />
+              </label>
+
+              <div className="modal-actions">
+                <button className="btn-primary" type="submit" disabled={isConnectingAws}>
+                  {isConnectingAws ? 'Verifying with AWS...' : 'Connect & Verify'}
+                </button>
+                {awsStatus?.connected && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={isConnectingAws}
+                    onClick={() => void handleDisconnectAws()}
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import type {
+  AwsConnectionStatus,
   CloudApplication,
   Deployment,
   DeploymentEnvironment,
@@ -105,4 +106,25 @@ export function rollbackDeployment(
       method: 'POST',
     },
   )
+}
+
+export function getAwsStatus() {
+  return request<AwsConnectionStatus>('/aws/status')
+}
+
+export function connectAws(input: {
+  region: string
+  accessKeyId: string
+  secretAccessKey: string
+}) {
+  return request<AwsConnectionStatus>('/aws/connect', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function disconnectAws() {
+  return request<AwsConnectionStatus>('/aws/disconnect', {
+    method: 'DELETE',
+  })
 }
