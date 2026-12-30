@@ -8,13 +8,16 @@ public class AwsConnectionService {
 
     private final AwsConnectionRepository repository;
     private final AwsIdentityClient identityClient;
+    private final SecretCryptoService cryptoService;
 
     public AwsConnectionService(
         AwsConnectionRepository repository,
-        AwsIdentityClient identityClient
+        AwsIdentityClient identityClient,
+        SecretCryptoService cryptoService
     ) {
         this.repository = repository;
         this.identityClient = identityClient;
+        this.cryptoService = cryptoService;
     }
 
     @Transactional(readOnly = true)
@@ -33,12 +36,14 @@ public class AwsConnectionService {
         AwsIdentityClient.AwsCallerIdentity identity =
             identityClient.verifyCredentials(region, accessKeyId, secretAccessKey);
 
+        String encryptedSecret = cryptoService.encrypt(secretAccessKey);
+
         AwsConnection connection = repository.findTopByOrderByUpdatedAtDesc()
             .map(existing -> {
                 existing.updateCredentials(
                     region,
                     accessKeyId,
-                    secretAccessKey,
+                    encryptedSecret,
                     identity.accountId(),
                     identity.arn()
                 );
@@ -47,7 +52,7 @@ public class AwsConnectionService {
             .orElseGet(() -> new AwsConnection(
                 region,
                 accessKeyId,
-                secretAccessKey,
+                encryptedSecret,
                 identity.accountId(),
                 identity.arn()
             ));

@@ -3,6 +3,7 @@ package com.cloudforge.platform.aws;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -24,15 +25,17 @@ class AwsConnectionServiceTest {
     @Mock
     private AwsIdentityClient identityClient;
 
+    private SecretCryptoService cryptoService;
     private AwsConnectionService service;
 
     @BeforeEach
     void setUp() {
-        service = new AwsConnectionService(repository, identityClient);
+        cryptoService = new SecretCryptoService("unit-test-key");
+        service = new AwsConnectionService(repository, identityClient, cryptoService);
     }
 
     @Test
-    void connect_verifiesCredentialsSavesAndMasksAccessKey() {
+    void connect_verifiesCredentialsEncryptsSecretAndMasksAccessKey() {
         ConnectAwsRequest request = new ConnectAwsRequest(
             "  eu-central-1  ",
             "  AKIAIOSFODNN7EXAMPLE  ",
@@ -52,6 +55,12 @@ class AwsConnectionServiceTest {
             .thenAnswer(invocation -> invocation.getArgument(0));
 
         AwsConnectionResponse response = service.connect(request);
+
+        ArgumentCaptor<AwsConnection> captor = ArgumentCaptor.forClass(AwsConnection.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().getSecretAccessKey()).startsWith("enc:v1:");
+        assertThat(cryptoService.decrypt(captor.getValue().getSecretAccessKey()))
+            .isEqualTo("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY");
 
         assertThat(response.connected()).isTrue();
         assertThat(response.region()).isEqualTo("eu-central-1");

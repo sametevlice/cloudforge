@@ -51,9 +51,14 @@ public class AwsProvisioningService {
     private static final String LOG_GROUP_NAME = "/cloudforge/apps";
 
     private final AwsConnectionRepository repository;
+    private final SecretCryptoService cryptoService;
 
-    public AwsProvisioningService(AwsConnectionRepository repository) {
+    public AwsProvisioningService(
+        AwsConnectionRepository repository,
+        SecretCryptoService cryptoService
+    ) {
         this.repository = repository;
+        this.cryptoService = cryptoService;
     }
 
     @Transactional
@@ -63,7 +68,7 @@ public class AwsProvisioningService {
 
         Region region = Region.of(conn.getAwsRegion());
         StaticCredentialsProvider creds = StaticCredentialsProvider.create(
-            AwsBasicCredentials.create(conn.getAccessKeyId(), conn.getSecretAccessKey())
+            AwsBasicCredentials.create(conn.getAccessKeyId(), cryptoService.decrypt(conn.getSecretAccessKey()))
         );
 
         try (
@@ -115,7 +120,7 @@ public class AwsProvisioningService {
 
         Region region = Region.of(conn.getAwsRegion());
         StaticCredentialsProvider creds = StaticCredentialsProvider.create(
-            AwsBasicCredentials.create(conn.getAccessKeyId(), conn.getSecretAccessKey())
+            AwsBasicCredentials.create(conn.getAccessKeyId(), cryptoService.decrypt(conn.getSecretAccessKey()))
         );
 
         try (
